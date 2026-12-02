@@ -6,7 +6,7 @@
   <title>F.R.I.D.A.Y. OS</title>
   <style>
     body {
-      background: #040811;
+      background: #030710;
       color: #00e5ff;
       font-family: 'Segoe UI', sans-serif;
       display: flex;
@@ -15,15 +15,29 @@
       justify-content: space-between;
       height: 100vh;
       margin: 0;
-      padding: 20px;
+      padding: 15px;
       box-sizing: border-box;
+      user-select: none;
     }
     .hud-header {
       text-align: center;
       border-bottom: 1px solid #00e5ff44;
       width: 100%;
       padding-bottom: 10px;
-      letter-spacing: 2px;
+      letter-spacing: 1.5px;
+      position: relative;
+    }
+    .key-btn {
+      position: absolute;
+      right: 0;
+      top: 0;
+      background: #081224;
+      color: #00e5ff;
+      border: 1px solid #00e5ff66;
+      padding: 6px 10px;
+      font-size: 11px;
+      border-radius: 6px;
+      z-index: 10;
     }
     .core-ring {
       width: 150px;
@@ -36,15 +50,21 @@
       align-items: center;
       justify-content: center;
       font-weight: bold;
-      cursor: pointer;
       text-align: center;
       padding: 10px;
       transition: 0.3s;
+      margin-top: 10px;
     }
     .listening-active {
-      border-color: #ff3d00 !important;
-      box-shadow: 0 0 45px #ff3d00cc, inset 0 0 25px #ff3d0088 !important;
-      color: #ff3d00 !important;
+      border-color: #00ff88 !important;
+      box-shadow: 0 0 45px #00ff88aa, inset 0 0 25px #00ff8866 !important;
+      color: #00ff88 !important;
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0% { transform: scale(1); }
+      50% { transform: scale(1.04); }
+      100% { transform: scale(1); }
     }
     #chat-box {
       width: 100%;
@@ -76,51 +96,58 @@
       color: white;
       outline: none;
     }
-    button {
+    button.send-btn {
       padding: 12px 16px;
       border-radius: 8px;
       border: none;
       background: #00e5ff;
-      color: #040811;
+      color: #030710;
       font-weight: bold;
-      cursor: pointer;
     }
   </style>
 </head>
-<body>
+<body onclick="bootSystemOnce()">
 
   <div class="hud-header">
-    <h3>F.R.I.D.A.Y. TACTICAL OS</h3>
-    <small id="status">TAP RING TO ACTIVATE "FRIDAY" STANDBY</small>
+    <button class="key-btn" onclick="event.stopPropagation(); setNewKey();">🔑 API KEY</button>
+    <h3 style="margin: 5px 0;">F.R.I.D.A.Y. OS</h3>
+    <small id="status">TOUCH ANYWHERE ONCE TO BOOT</small>
   </div>
 
-  <div class="core-ring" id="core-btn" onclick="enableStandbyMode()">
+  <div class="core-ring" id="core-btn">
     <span>F.R.I.D.A.Y.</span>
-    <small style="font-size: 11px; margin-top: 5px;">TAP TO START</small>
+    <small id="ring-sub" style="font-size: 11px; margin-top: 5px;">STANDBY</small>
   </div>
 
   <div id="chat-box">
-    <div class="msg-ai"><b>F.R.I.D.A.Y.:</b> Boss, एक बार ऊपर रिंग पर टैप करें—फिर जब भी आप <b>"Friday"</b> बोलेंगे, मैं अपने आप एक्टिव हो जाऊंगा।</div>
+    <div class="msg-ai"><b>F.R.I.D.A.Y.:</b> Boss, स्क्रीन पर बस एक बार कहीं भी टच करें—उसके बाद मैं हमेशा चालू रहूंगा। बस <b>"Friday..."</b> बोलें!</div>
   </div>
 
-  <div class="input-area">
-    <input type="text" id="user-input" placeholder="Say 'Friday...' or type here..." />
-    <button onclick="sendCommand()">SEND</button>
+  <div class="input-area" onclick="event.stopPropagation()">
+    <input type="text" id="user-input" placeholder="Say 'Friday...' or type..." />
+    <button class="send-btn" onclick="sendCommand()">SEND</button>
   </div>
 
   <script>
     const chatBox = document.getElementById("chat-box");
     const statusText = document.getElementById("status");
     const coreBtn = document.getElementById("core-btn");
+    const ringSub = document.getElementById("ring-sub");
 
-    let API_KEY = localStorage.getItem("FRIDAY_API_KEY");
-    if (!API_KEY) {
-      API_KEY = prompt("Boss, अपनी Groq API Key डालें:");
-      if (API_KEY) localStorage.setItem("FRIDAY_API_KEY", API_KEY);
-    }
-
+    let API_KEY = localStorage.getItem("FRIDAY_API_KEY") || "";
+    let isBooted = false;
     let isSpeaking = false;
+    let awaitingDirectCommand = false;
     let recognition;
+
+    function setNewKey() {
+      const k = prompt("Boss, अपनी Groq API Key (gsk_...) पेस्ट करें:", API_KEY);
+      if (k && k.trim().length > 10) {
+        API_KEY = k.trim();
+        localStorage.setItem("FRIDAY_API_KEY", API_KEY);
+        alert("Key सेव हो गई Boss!");
+      }
+    }
 
     function addMessage(sender, text, isUser) {
       const div = document.createElement("div");
@@ -130,29 +157,36 @@
       chatBox.scrollTop = chatBox.scrollHeight;
     }
 
-    // दमदार Male Voice सेटअप
+    // स्क्रीन को हमेशा ऑन रखने के लिए Wake Lock
+    async function keepScreenAwake() {
+      try {
+        if ('wakeLock' in navigator) {
+          await navigator.wakeLock.request('screen');
+        }
+      } catch (e) {}
+    }
+
     function speakMale(text) {
       window.speechSynthesis.cancel();
       isSpeaking = true;
+      statusText.innerText = "F.R.I.D.A.Y. SPEAKING...";
+
       const speech = new SpeechSynthesisUtterance(text);
       const voices = window.speechSynthesis.getVoices();
-
-      // फोन में मौजूद Male Voice ढूंढना
       const maleVoice = voices.find(v =>
         v.name.toLowerCase().includes("male") ||
         v.name.toLowerCase().includes("daniel") ||
         v.name.toLowerCase().includes("rishi") ||
-        v.name.toLowerCase().includes("alex") ||
         v.name.toLowerCase().includes("david") ||
         v.name.toLowerCase().includes("google uk english male")
       );
-
       if (maleVoice) speech.voice = maleVoice;
-      speech.pitch = 0.85; // थोड़ी भारी और दमदार मर्दानी आवाज़ के लिए
-      speech.rate = 1.02;
+      speech.pitch = 0.85;
+      speech.rate = 1.03;
 
       speech.onend = () => {
         isSpeaking = false;
+        statusText.innerText = "ALWAYS LISTENING • SAY 'FRIDAY'";
       };
       window.speechSynthesis.speak(speech);
     }
@@ -164,9 +198,14 @@
       const query = voiceText || inputField.value.trim();
       if (!query) return;
 
+      if (!API_KEY) {
+        setNewKey();
+        return;
+      }
+
       addMessage("Boss", query, true);
       inputField.value = "";
-      statusText.innerText = "F.R.I.D.A.Y. THINKING...";
+      statusText.innerText = "PROCESSING...";
 
       try {
         const response = await fetch("https://groq.com", {
@@ -180,7 +219,7 @@
             messages: [
               {
                 role: "system",
-                content: "You are F.R.I.D.A.Y., a loyal, sharp, male tactical AI assistant (like Iron Man's AI). Address the user as Boss. Respond in natural Hinglish or English matching the user. Keep answers crisp, powerful, and to the point."
+                content: "You are F.R.I.D.A.Y., an ultra-smart, loyal male tactical AI assistant (Iron Man style). Address user as Boss. Reply concisely in natural Hinglish or English matching the user. Keep spoken answers crisp and direct."
               },
               { role: "user", content: query }
             ]
@@ -188,21 +227,22 @@
         });
 
         const data = await response.json();
+        if (data.error) {
+          addMessage("API ERROR", data.error.message, false);
+          return;
+        }
         const reply = data.choices[0].message.content;
         addMessage("F.R.I.D.A.Y.", reply, false);
         speakMale(reply);
-        statusText.innerText = "LISTENING FOR 'FRIDAY'...";
       } catch (err) {
-        addMessage("SYSTEM ERROR", "API Key या इंटरनेट चेक करें।", false);
-        statusText.innerText = "ERROR";
+        addMessage("SYSTEM ERROR", "इंटरनेट या API Key चेक करें।", false);
       }
     }
 
-    // Google Assistant जैसा Continuous "Friday" Wake-Word इंजन
-    function enableStandbyMode() {
+    function startAlwaysOnMic() {
       const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SpeechRecognition) {
-        alert("कृपया Google Chrome ब्राउज़र का उपयोग करें।");
+        alert("कृपया Google Chrome यूज़ करें।");
         return;
       }
 
@@ -212,39 +252,384 @@
       recognition.interimResults = false;
 
       recognition.onstart = () => {
-        statusText.innerText = "STANDBY ACTIVE • SAY 'FRIDAY'...";
         coreBtn.classList.add("listening-active");
-        coreBtn.innerHTML = `<span>ONLINE</span><small style="font-size:10px;">SAY "FRIDAY"</small>`;
+        ringSub.innerText = "ALWAYS ON";
+        if (!isSpeaking) statusText.innerText = "ALWAYS LISTENING • SAY 'FRIDAY'";
       };
 
       recognition.onresult = (event) => {
-        if (isSpeaking) return; // खुद बोलते समय अपनी आवाज़ न सुने
+        if (isSpeaking) return;
         const last = event.results.length - 1;
-        const transcript = event.results[last][0].transcript.trim().toLowerCase();
+        const transcript = event.results[last][0].transcript.trim();
+        const lower = transcript.toLowerCase();
 
-        // चेक करें कि क्या यूज़र ने "Friday" बोला है
-        if (transcript.includes("friday") || transcript.includes("फ्राइडे")) {
-          // "Friday" शब्द हटाकर असली कमांड निकालें
-          let command = transcript.replace(/hey friday|ok friday|friday|फ्राइडे/g, "").trim();
+        // अगर पिछली बार सिर्फ "Friday" बोला था, तो अब जो भी बोलोगे वो सीधे कमांड बनेगा
+        if (awaitingDirectCommand) {
+          awaitingDirectCommand = false;
+          sendCommand(transcript);
+          return;
+        }
 
+        if (lower.includes("friday") || lower.includes("फ्राइडे")) {
+          let command = transcript.replace(/hey friday|ok friday|friday|फ्राइडे/gi, "").trim();
           if (command.length > 1) {
-            // जैसे: "Friday आज का मौसम क्या है" -> सीधे जवाब देगा
             sendCommand(command);
           } else {
-            // अगर सिर्फ "Friday" बोला -> तो पूछेगा "Yes Boss?"
-            speakMale("Yes Boss, I am listening.");
-            statusText.innerText = "YES BOSS? SPEAK COMMAND...";
+            awaitingDirectCommand = true;
+            speakMale("Yes Boss?");
           }
         }
       };
 
-      // अगर ब्राउज़र माइक बंद करे तो अपने आप फिर से चालू हो जाए
+      // Chrome माइक बंद करे तो 200ms में अपने आप फिर से चालू हो जाए
       recognition.onend = () => {
-        try { recognition.start(); } catch (e) {}
+        if (isBooted) {
+          setTimeout(() => {
+            try { recognition.start(); } catch (e) {}
+          }, 200);
+        }
+      };
+
+      recognition.onerror = () => {
+        if (isBooted) {
+          setTimeout(() => {
+            try { recognition.start(); } catch (e) {}
+          }, 500);
+        }
       };
 
       recognition.start();
-      speakMale("F.R.I.D.A.Y. systems online, Boss. Just say Friday whenever you need me.");
+    }
+
+    // पूरी स्क्रीन पर कहीं भी एक बार टच करते ही हमेशा के लिए चालू
+    function bootSystemOnce() {
+      if (isBooted) return;
+      if (!API_KEY) {
+        setNewKey();
+        if (!API_KEY) return;
+      }
+      isBooted = true;
+      keepScreenAwake();
+      startAlwaysOnMic();
+      speakMale("F.R.I.D.A.Y. always-on mode activated, Boss.");
+    }
+  </script>
+</body>
+</html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>F.R.I.D.A.Y. OS</title>
+  <style>
+    body {
+      background: #030710;
+      color: #00e5ff;
+      font-family: 'Segoe UI', sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      height: 100vh;
+      margin: 0;
+      padding: 15px;
+      box-sizing: border-box;
+      user-select: none;
+    }
+    .hud-header {
+      text-align: center;
+      border-bottom: 1px solid #00e5ff44;
+      width: 100%;
+      padding-bottom: 10px;
+      letter-spacing: 1.5px;
+      position: relative;
+    }
+    .key-btn {
+      position: absolute;
+      right: 0;
+      top: 0;
+      background: #081224;
+      color: #00e5ff;
+      border: 1px solid #00e5ff66;
+      padding: 6px 10px;
+      font-size: 11px;
+      border-radius: 6px;
+      z-index: 10;
+    }
+    .core-ring {
+      width: 150px;
+      height: 150px;
+      border-radius: 50%;
+      border: 4px solid #00e5ff;
+      box-shadow: 0 0 30px #00e5ff88, inset 0 0 20px #00e5ff66;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-weight: bold;
+      text-align: center;
+      padding: 10px;
+      transition: 0.3s;
+      margin-top: 10px;
+    }
+    .listening-active {
+      border-color: #00ff88 !important;
+      box-shadow: 0 0 45px #00ff88aa, inset 0 0 25px #00ff8866 !important;
+      color: #00ff88 !important;
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0% { transform: scale(1); }
+      50% { transform: scale(1.04); }
+      100% { transform: scale(1); }
+    }
+    #chat-box {
+      width: 100%;
+      max-width: 600px;
+      flex: 1;
+      overflow-y: auto;
+      background: #081224;
+      border: 1px solid #00e5ff33;
+      border-radius: 12px;
+      padding: 15px;
+      margin: 15px 0;
+      font-size: 15px;
+      line-height: 1.5;
+    }
+    .msg-user { color: #ffffff; margin-bottom: 10px; text-align: right; }
+    .msg-ai { color: #00e5ff; margin-bottom: 15px; text-align: left; }
+    .input-area {
+      display: flex;
+      width: 100%;
+      max-width: 600px;
+      gap: 8px;
+    }
+    input {
+      flex: 1;
+      padding: 12px;
+      border-radius: 8px;
+      border: 1px solid #00e5ff55;
+      background: #081224;
+      color: white;
+      outline: none;
+    }
+    button.send-btn {
+      padding: 12px 16px;
+      border-radius: 8px;
+      border: none;
+      background: #00e5ff;
+      color: #030710;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body onclick="bootSystemOnce()">
+
+  <div class="hud-header">
+    <button class="key-btn" onclick="event.stopPropagation(); setNewKey();">🔑 API KEY</button>
+    <h3 style="margin: 5px 0;">F.R.I.D.A.Y. OS</h3>
+    <small id="status">TOUCH ANYWHERE ONCE TO BOOT</small>
+  </div>
+
+  <div class="core-ring" id="core-btn">
+    <span>F.R.I.D.A.Y.</span>
+    <small id="ring-sub" style="font-size: 11px; margin-top: 5px;">STANDBY</small>
+  </div>
+
+  <div id="chat-box">
+    <div class="msg-ai"><b>F.R.I.D.A.Y.:</b> Boss, स्क्रीन पर बस एक बार कहीं भी टच करें—उसके बाद मैं हमेशा चालू रहूंगा। बस <b>"Friday..."</b> बोलें!</div>
+  </div>
+
+  <div class="input-area" onclick="event.stopPropagation()">
+    <input type="text" id="user-input" placeholder="Say 'Friday...' or type..." />
+    <button class="send-btn" onclick="sendCommand()">SEND</button>
+  </div>
+
+  <script>
+    const chatBox = document.getElementById("chat-box");
+    const statusText = document.getElementById("status");
+    const coreBtn = document.getElementById("core-btn");
+    const ringSub = document.getElementById("ring-sub");
+
+    let API_KEY = localStorage.getItem("FRIDAY_API_KEY") || "";
+    let isBooted = false;
+    let isSpeaking = false;
+    let awaitingDirectCommand = false;
+    let recognition;
+
+    function setNewKey() {
+      const k = prompt("Boss, अपनी Groq API Key (gsk_...) पेस्ट करें:", API_KEY);
+      if (k && k.trim().length > 10) {
+        API_KEY = k.trim();
+        localStorage.setItem("FRIDAY_API_KEY", API_KEY);
+        alert("Key सेव हो गई Boss!");
+      }
+    }
+
+    function addMessage(sender, text, isUser) {
+      const div = document.createElement("div");
+      div.className = isUser ? "msg-user" : "msg-ai";
+      div.innerHTML = `<b>${sender}:</b> ${text}`;
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    // स्क्रीन को हमेशा ऑन रखने के लिए Wake Lock
+    async function keepScreenAwake() {
+      try {
+        if ('wakeLock' in navigator) {
+          await navigator.wakeLock.request('screen');
+        }
+      } catch (e) {}
+    }
+
+    function speakMale(text) {
+      window.speechSynthesis.cancel();
+      isSpeaking = true;
+      statusText.innerText = "F.R.I.D.A.Y. SPEAKING...";
+
+      const speech = new SpeechSynthesisUtterance(text);
+      const voices = window.speechSynthesis.getVoices();
+      const maleVoice = voices.find(v =>
+        v.name.toLowerCase().includes("male") ||
+        v.name.toLowerCase().includes("daniel") ||
+        v.name.toLowerCase().includes("rishi") ||
+        v.name.toLowerCase().includes("david") ||
+        v.name.toLowerCase().includes("google uk english male")
+      );
+      if (maleVoice) speech.voice = maleVoice;
+      speech.pitch = 0.85;
+      speech.rate = 1.03;
+
+      speech.onend = () => {
+        isSpeaking = false;
+        statusText.innerText = "ALWAYS LISTENING • SAY 'FRIDAY'";
+      };
+      window.speechSynthesis.speak(speech);
+    }
+
+    window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
+
+    async function sendCommand(voiceText = null) {
+      const inputField = document.getElementById("user-input");
+      const query = voiceText || inputField.value.trim();
+      if (!query) return;
+
+      if (!API_KEY) {
+        setNewKey();
+        return;
+      }
+
+      addMessage("Boss", query, true);
+      inputField.value = "";
+      statusText.innerText = "PROCESSING...";
+
+      try {
+        const response = await fetch("https://groq.com", {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${API_KEY}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            model: "llama-3.3-70b-versatile",
+            messages: [
+              {
+                role: "system",
+                content: "You are F.R.I.D.A.Y., an ultra-smart, loyal male tactical AI assistant (Iron Man style). Address user as Boss. Reply concisely in natural Hinglish or English matching the user. Keep spoken answers crisp and direct."
+              },
+              { role: "user", content: query }
+            ]
+          })
+        });
+
+        const data = await response.json();
+        if (data.error) {
+          addMessage("API ERROR", data.error.message, false);
+          return;
+        }
+        const reply = data.choices[0].message.content;
+        addMessage("F.R.I.D.A.Y.", reply, false);
+        speakMale(reply);
+      } catch (err) {
+        addMessage("SYSTEM ERROR", "इंटरनेट या API Key चेक करें।", false);
+      }
+    }
+
+    function startAlwaysOnMic() {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        alert("कृपया Google Chrome यूज़ करें।");
+        return;
+      }
+
+      recognition = new SpeechRecognition();
+      recognition.lang = "en-IN";
+      recognition.continuous = true;
+      recognition.interimResults = false;
+
+      recognition.onstart = () => {
+        coreBtn.classList.add("listening-active");
+        ringSub.innerText = "ALWAYS ON";
+        if (!isSpeaking) statusText.innerText = "ALWAYS LISTENING • SAY 'FRIDAY'";
+      };
+
+      recognition.onresult = (event) => {
+        if (isSpeaking) return;
+        const last = event.results.length - 1;
+        const transcript = event.results[last][0].transcript.trim();
+        const lower = transcript.toLowerCase();
+
+        // अगर पिछली बार सिर्फ "Friday" बोला था, तो अब जो भी बोलोगे वो सीधे कमांड बनेगा
+        if (awaitingDirectCommand) {
+          awaitingDirectCommand = false;
+          sendCommand(transcript);
+          return;
+        }
+
+        if (lower.includes("friday") || lower.includes("फ्राइडे")) {
+          let command = transcript.replace(/hey friday|ok friday|friday|फ्राइडे/gi, "").trim();
+          if (command.length > 1) {
+            sendCommand(command);
+          } else {
+            awaitingDirectCommand = true;
+            speakMale("Yes Boss?");
+          }
+        }
+      };
+
+      // Chrome माइक बंद करे तो 200ms में अपने आप फिर से चालू हो जाए
+      recognition.onend = () => {
+        if (isBooted) {
+          setTimeout(() => {
+            try { recognition.start(); } catch (e) {}
+          }, 200);
+        }
+      };
+
+      recognition.onerror = () => {
+        if (isBooted) {
+          setTimeout(() => {
+            try { recognition.start(); } catch (e) {}
+          }, 500);
+        }
+      };
+
+      recognition.start();
+    }
+
+    // पूरी स्क्रीन पर कहीं भी एक बार टच करते ही हमेशा के लिए चालू
+    function bootSystemOnce() {
+      if (isBooted) return;
+      if (!API_KEY) {
+        setNewKey();
+        if (!API_KEY) return;
+      }
+      isBooted = true;
+      keepScreenAwake();
+      startAlwaysOnMic();
+      speakMale("F.R.I.D.A.Y. always-on mode activated, Boss.");
     }
   </script>
 </body>
